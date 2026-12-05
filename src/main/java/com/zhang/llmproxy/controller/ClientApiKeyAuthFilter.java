@@ -6,6 +6,7 @@ import com.zhang.llmproxy.router.ProxyConfig;
 import com.zhang.llmproxy.router.RouterRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -32,13 +33,13 @@ public class ClientApiKeyAuthFilter extends OncePerRequestFilter {
     private RouterRegistry routerRegistry;
 
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
+    protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
         // 浏览器的 CORS 预检请求不带凭证，不能拦截
         return !pathWithinApplication(request).startsWith(API_PATH_PREFIX) || "OPTIONS".equalsIgnoreCase(request.getMethod());
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+    protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain chain)
             throws ServletException, IOException {
         ProxyConfig config = routerRegistry.current();
         Set<String> apiKeys = config.getApiKeys();
