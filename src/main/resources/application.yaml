@@ -61,7 +61,13 @@ llm-proxy:
 
   # 上游列表。所有上游都必须是 OpenAI Chat Completions 兼容接口。
   # 客户端请求的模型名（alias 或 name）在多个上游中出现时，按权重轮询并自动故障转移。
-  providers: []
+  providers:
+    - name: deepseek
+      base-url: https://api.deepseek.com/v1
+      api-key: ${DEEPSEEK_API_KEY}
+      models:
+        - name: deepseek-v4-flash
+        - name: deepseek-v4-pro
   #  providers:
   #    - name: openrouter
   #      base-url: https://openrouter.ai/api/v1
