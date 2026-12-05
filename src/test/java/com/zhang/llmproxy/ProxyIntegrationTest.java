@@ -390,6 +390,16 @@ class ProxyIntegrationTest {
         assertEquals("error", events.get(events.size() - 1), "error 之后不再有 message_stop");
         assertFalse(events.contains("message_stop"));
         assertTrue(anthropic.getBody().contains("provider dropped"));
+
+        // 流中断的那次尝试只记一次失败：不能记成成功，也不能把请求当成成功而清掉熔断计数
+        String metrics = get("/actuator/prometheus").getBody();
+        assertNotNull(metricLine(metrics, "llm_proxy_upstream_attempts_total", "model=\"s12\"", "provider=\"a\"",
+                "outcome=\"retryable_failure\"", "reason=\"stream_error\"", "status=\"500\""), metrics);
+        assertNull(metricLine(metrics, "llm_proxy_upstream_attempts_total", "model=\"s12\"", "outcome=\"success\""),
+                "流中断的尝试不能记成成功");
+        assertNotNull(metricLine(metrics, "llm_proxy_requests_total", "model=\"s12\"", "outcome=\"error\"",
+                "status=\"200\"", "stream=\"true\""), metrics);
+        assertTrue(provider("s12", "a").getCircuit().getOpenUntilMillis() > 0, "流中断应计入熔断，不能被当成成功清掉");
     }
 
     @Test

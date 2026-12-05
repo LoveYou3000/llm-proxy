@@ -84,6 +84,8 @@ public class ProxyService {
             exchange.outcome = ProxyMetrics.OUTCOME_CLIENT_ABORTED;
             exchange.status = CLIENT_CLOSED_STATUS;
             log.debug("客户端提前断开连接 {} {} model={}", method(exchange), exchange.request.getRequestURI(), exchange.model);
+        } catch (StreamInterruptedException e) {
+            // 错误已经通过流告知客户端，失败的尝试也已经记录，这里只需要收尾
         } catch (RuntimeException e) {
             exchange.fail(500, e.getMessage());
             writeSafely(exchange, ApiErrors.internal("llm-proxy internal error"));
@@ -204,7 +206,7 @@ public class ProxyService {
                         : nonStreamResponse(exchange, target, upstream, config);
             } catch (IOException e) {
                 if (exchange.writer.isCommitted()) {
-                    return streamInterrupted(exchange, target, UpstreamFailure.io(e), attemptStart);
+                    throw interrupted(exchange, target, UpstreamFailure.io(e), attemptStart);
                 }
                 return failAttempt(exchange, target, UpstreamFailure.io(e), attemptStart);
             }
@@ -304,7 +306,7 @@ public class ProxyService {
                 if (node != null && node.isObject() && node.hasNonNull("error")) {
                     UpstreamFailure failure = UpstreamFailure.streamError(node.get("error"), config.getProperties().getRouting());
                     if (exchange.writer.isCommitted()) {
-                        return streamInterrupted(exchange, target, failure, attemptStart);
+                        throw interrupted(exchange, target, failure, attemptStart);
                     }
                     return failure;
                 }
@@ -324,7 +326,7 @@ public class ProxyService {
             }
         } catch (IOException e) {
             if (exchange.writer.isCommitted()) {
-                return streamInterrupted(exchange, target, UpstreamFailure.io(e), attemptStart);
+                throw interrupted(exchange, target, UpstreamFailure.io(e), attemptStart);
             }
             throw e;
         }
@@ -427,10 +429,11 @@ public class ProxyService {
     }
 
     /**
-     * 流已经提交给客户端后上游出错：没法再换上游，只能在流里下发一个 error 事件
+     * 流已经提交给客户端后上游出错：没法再换上游，只能在流里下发一个 error 事件。
+     * 失败的尝试在这里记录；返回的异常用来结束整个转发流程，调用方既不能再换上游，也不能把这次请求当成成功
      */
-    private UpstreamFailure streamInterrupted(Exchange exchange, ModelTarget target, UpstreamFailure failure,
-                                              long attemptStart) {
+    private StreamInterruptedException interrupted(Exchange exchange, ModelTarget target, UpstreamFailure failure,
+                                                   long attemptStart) {
         String outcome = failure.isRetryable()
                 ? ProxyMetrics.OUTCOME_RETRYABLE_FAILURE : ProxyMetrics.OUTCOME_FAILURE;
         metrics.recordAttempt(target.getProvider().getName(), exchange.model, target.getUpstreamModel(), outcome,
@@ -452,7 +455,7 @@ public class ProxyService {
                 exchange.writer.writeSse(frame);
             }
         }
-        return null;
+        return new StreamInterruptedException();
     }
 
     private UpstreamFailure failAttempt(Exchange exchange, ModelTarget target, UpstreamFailure failure,
