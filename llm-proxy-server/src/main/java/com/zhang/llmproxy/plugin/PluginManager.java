@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
 
@@ -90,6 +91,20 @@ public class PluginManager {
             } catch (RuntimeException e) {
                 log.warn("插件 onRequest 执行失败，已忽略 plugin={} model={}",
                         holder.getPlugin().name(), exchange.getModel(), e);
+            }
+        }
+    }
+
+    /**
+     * 上游请求头钩子。插件异常一律忽略（请求照常发出）
+     */
+    public void onUpstreamRequest(PluginExchangeImpl exchange, Map<String, String> headers) {
+        for (PluginHolder holder : plugins) {
+            try {
+                holder.getPlugin().onUpstreamRequest(exchange, headers);
+            } catch (RuntimeException e) {
+                log.warn("插件 onUpstreamRequest 执行失败，已忽略 plugin={} provider={}",
+                        holder.getPlugin().name(), exchange.getProvider(), e);
             }
         }
     }

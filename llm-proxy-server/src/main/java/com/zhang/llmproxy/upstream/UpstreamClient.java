@@ -19,6 +19,7 @@ import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 import java.io.IOException;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -76,22 +77,42 @@ public class UpstreamClient {
      * @param stream 是否按流式请求（决定 Accept 头）
      */
     public CloseableHttpResponse execute(ProviderTarget provider, byte[] payload, boolean stream) throws IOException {
+        return execute(provider, payload, stream, upstreamHeaders(provider, stream));
+    }
+
+    /**
+     * 按 upstreamHeaders 给出的请求头发起请求。headers 通常来自 {@link #upstreamHeaders(ProviderTarget, boolean)}
+     * 并经过插件改写
+     */
+    public CloseableHttpResponse execute(ProviderTarget provider, byte[] payload, boolean stream,
+                                         Map<String, String> headers) throws IOException {
         HttpPost post = new HttpPost(provider.getUrl());
         post.setConfig(RequestConfig.custom()
                 .setConnectTimeout(provider.getConnectTimeoutMillis())
                 .setConnectionRequestTimeout(connectionRequestTimeoutMillis)
                 .setSocketTimeout(provider.getReadTimeoutMillis())
                 .build());
-        post.setHeader(HttpHeaders.CONTENT_TYPE, ContentType.APPLICATION_JSON.toString());
-        post.setHeader(HttpHeaders.ACCEPT, stream ? "text/event-stream" : "application/json");
-        // 请求头全部重新构造，客户端的请求头（尤其是它的 API Key）不会带到上游
-        if (provider.getApiKey() != null) {
-            post.setHeader(HttpHeaders.AUTHORIZATION, "Bearer " + provider.getApiKey());
-        }
-        for (Map.Entry<String, String> header : provider.getHeaders().entrySet()) {
+        for (Map.Entry<String, String> header : headers.entrySet()) {
             post.setHeader(header.getKey(), header.getValue());
         }
         post.setEntity(new ByteArrayEntity(payload, ContentType.APPLICATION_JSON));
         return httpClient.execute(post);
+    }
+
+    /**
+     * 构造发往上游的请求头。全部重新构造，客户端的请求头（尤其是它的 API Key）不会带到上游。
+     * <p>
+     * 返回大小写不敏感的可变 Map：上游的 headers 配置项覆盖同名默认值（包括 Authorization），
+     * 插件也可在此基础上继续改写
+     */
+    public Map<String, String> upstreamHeaders(ProviderTarget provider, boolean stream) {
+        Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.put(HttpHeaders.CONTENT_TYPE, ContentType.APPLICATION_JSON.toString());
+        headers.put(HttpHeaders.ACCEPT, stream ? "text/event-stream" : "application/json");
+        if (provider.getApiKey() != null) {
+            headers.put(HttpHeaders.AUTHORIZATION, "Bearer " + provider.getApiKey());
+        }
+        headers.putAll(provider.getHeaders());
+        return headers;
     }
 }

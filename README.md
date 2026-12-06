@@ -440,6 +440,7 @@ llm-proxy:
 | 钩子 | 触发时机 | 能做什么 | 看到的数据格式 |
 | --- | --- | --- | --- |
 | `onRequest` | 解析出请求体、确定 model 之后，挑选上游之前 | 原地修改请求体（含 `model`，改了会改变路由）；抛 `PluginRejectionException` 拒绝请求 | **客户端使用的规范**（OpenAI 或 Anthropic） |
+| `onUpstreamRequest` | 每次尝试访问上游之前（故障转移的每次尝试都会触发） | 增、删、改**发往上游的请求头**（大小写不敏感；可覆盖 Authorization） | 代理按上游配置构造好的头（Authorization、headers 配置项、Content-Type、Accept） |
 | `onResponse` | 上游成功返回完整响应之后、写回客户端之前 | 原地修改响应 | 内部统一的 **OpenAI 规范**（`chat.completion`） |
 | `onResponseChunk` | 流式响应的每个 chunk 事件（提交前攒下的事件也会经过） | 原地修改 chunk；返回 `false` 丢弃该 chunk | 内部统一的 **OpenAI 规范**（`chat.completion.chunk`） |
 | `init` / `destroy` | 代理启动 / 关闭时各调用一次 | 初始化与清理资源 | — |

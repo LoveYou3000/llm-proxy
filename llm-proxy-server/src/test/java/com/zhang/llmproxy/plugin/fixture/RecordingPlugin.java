@@ -7,6 +7,7 @@ import com.zhang.llmproxy.plugin.api.PluginRejectionException;
 import com.zhang.llmproxy.plugin.api.ProxyExchange;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -24,6 +25,7 @@ public class RecordingPlugin implements LlmProxyPlugin {
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private PluginContext context;
     private boolean failOnInit;
+    private boolean failOnUpstreamRequest;
     private boolean failOnResponse;
     private boolean dropChunks;
     private boolean rejectRequests;
@@ -65,6 +67,15 @@ public class RecordingPlugin implements LlmProxyPlugin {
     }
 
     @Override
+    public void onUpstreamRequest(ProxyExchange exchange, Map<String, String> headers) {
+        record("onUpstreamRequest");
+        headers.put("x-plugin", name);
+        if (failOnUpstreamRequest) {
+            throw new IllegalStateException("upstream failure: " + name);
+        }
+    }
+
+    @Override
     public void onResponse(ProxyExchange exchange, ObjectNode response) {
         record("onResponse");
         if (failOnResponse) {
@@ -98,6 +109,11 @@ public class RecordingPlugin implements LlmProxyPlugin {
 
     public RecordingPlugin failOnInit() {
         this.failOnInit = true;
+        return this;
+    }
+
+    public RecordingPlugin failOnUpstreamRequest() {
+        this.failOnUpstreamRequest = true;
         return this;
     }
 

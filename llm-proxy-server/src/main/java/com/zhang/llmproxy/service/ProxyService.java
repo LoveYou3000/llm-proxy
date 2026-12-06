@@ -206,10 +206,15 @@ public class ProxyService {
         byte[] payload = JsonUtils.writeBytes(upstreamBody);
         long attemptStart = System.nanoTime();
         provider.getInFlight().incrementAndGet();
+        // 上游请求头：按上游配置构造，插件可在发出去之前增删改（每次尝试都会触发）
+        Map<String, String> upstreamHeaders = upstreamClient.upstreamHeaders(provider, exchange.stream);
+        if (pluginManager.available()) {
+            pluginManager.onUpstreamRequest(exchange.pluginView, upstreamHeaders);
+        }
         CloseableHttpResponse upstream = null;
         try {
             try {
-                upstream = upstreamClient.execute(provider, payload, exchange.stream);
+                upstream = upstreamClient.execute(provider, payload, exchange.stream, upstreamHeaders);
             } catch (IOException e) {
                 return failAttempt(exchange, target, UpstreamFailure.io(e), attemptStart);
             }

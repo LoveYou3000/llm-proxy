@@ -226,6 +226,24 @@ class PluginManagerTest {
     }
 
     @Test
+    void upstreamRequestHookRunsAndIsolatesFailures() {
+        RecordingPlugin broken = new RecordingPlugin("broken", 0).failOnUpstreamRequest();
+        RecordingPlugin later = new RecordingPlugin("later", 1);
+
+        PluginManager manager = newManager();
+        manager.beanPlugins = Arrays.asList(broken, later);
+        manager.load();
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("content-type", "application/json");
+        manager.onUpstreamRequest(exchange("m1"), headers);
+
+        assertEquals(Arrays.asList("broken#init", "later#init", "broken#onUpstreamRequest", "later#onUpstreamRequest"),
+                RecordingPlugin.GLOBAL);
+        assertEquals("later", headers.get("x-plugin"), "后执行的插件覆盖先执行的同名头");
+    }
+
+    @Test
     void pluginReadsItsOwnConfigNamespace() {
         Map<String, String> own = new LinkedHashMap<>();
         own.put("log-body", "true");

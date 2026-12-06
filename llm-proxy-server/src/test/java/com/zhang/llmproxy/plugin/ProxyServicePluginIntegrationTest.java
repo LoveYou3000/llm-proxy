@@ -103,6 +103,25 @@ class ProxyServicePluginIntegrationTest {
         }
 
         /**
+         * 改写发往上游的请求头：注入自定义头，覆盖 Authorization
+         */
+        @Bean
+        LlmProxyPlugin upstreamHeaderInjector() {
+            return new LlmProxyPlugin() {
+                @Override
+                public String name() {
+                    return "test-upstream-header";
+                }
+
+                @Override
+                public void onUpstreamRequest(ProxyExchange exchange, java.util.Map<String, String> headers) {
+                    headers.put("X-Plugin-Header", "from-" + exchange.getProvider());
+                    headers.put("Authorization", "Bearer plugin-key");
+                }
+            };
+        }
+
+        /**
          * 改写响应内容：非流式替换 message.content，流式把 delta.content 变大写
          */
         @Bean
@@ -168,6 +187,16 @@ class ProxyServicePluginIntegrationTest {
 
         assertEquals(200, response.getStatusCodeValue());
         assertEquals("real", UPSTREAM.request(0).json().get("model").asText(), "上游收到插件改写后的模型名");
+    }
+
+    @Test
+    void pluginRewritesUpstreamRequestHeaders() {
+        ResponseEntity<String> response = post("/v1/chat/completions",
+                "{\"model\":\"plain\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+
+        assertEquals(200, response.getStatusCodeValue());
+        assertEquals("from-mock", UPSTREAM.request(0).header("x-plugin-header"), "插件注入的自定义头");
+        assertEquals("Bearer plugin-key", UPSTREAM.request(0).header("authorization"), "插件覆盖上游凭证");
     }
 
     @Test
