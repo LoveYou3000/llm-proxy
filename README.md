@@ -6,6 +6,7 @@
 - 同一个模型名配置在多个上游上时，自动 **加权轮询 + 故障转移**。
 - 同时对外提供 **OpenAI 规范**（`/v1/chat/completions`）与 **Anthropic 规范**（`/v1/messages`）两套接口。收到 Anthropic 规范的请求时转成 OpenAI 格式发给上游，再把响应转回 Anthropic 格式，因此可以直接当作 Claude Code 等客户端的后端。
 - 支持 **模型别名、配置热更新、会话粘性、熔断、Prometheus 指标**。
+- 支持 **插件机制**：每个插件是一个独立的 jar 包，放入插件目录即可拦截、修改请求与响应（借鉴 CLIProxyAPI 的扩展方式），详见[插件机制](#插件机制)。
 
 技术栈：Java 8、Spring Boot 2.7.18。除 JVM 外不依赖任何中间件，配置、路由规则、会话与熔断状态都保存在进程内存中。
 
@@ -22,7 +23,7 @@
 
 ```bash
 mvn -B package                      # 运行全部测试并打包
-java -jar target/llm-proxy-0.1.0-SNAPSHOT.jar
+java -jar llm-proxy-server/target/llm-proxy-server-0.1.0-SNAPSHOT.jar
 ```
 
 默认监听 **8318** 端口。上游列表为空时服务照常启动，只是所有对话请求都会返回 404，需要先写一份配置：
@@ -49,7 +50,7 @@ llm-proxy:
 EOF
 
 export OPENROUTER_API_KEY=... DEEPSEEK_API_KEY=...
-java -jar target/llm-proxy-0.1.0-SNAPSHOT.jar
+java -jar llm-proxy-server/target/llm-proxy-server-0.1.0-SNAPSHOT.jar
 ```
 
 验证：
@@ -385,6 +386,74 @@ Anthropic 特有、OpenAI 无法表达的字段会被丢弃：`top_k`、`metadat
 上游的流里夹带的心跳注释会转成 `ping` 事件。上游没有按流式返回而是给了一个完整对象时，代理会把它展开成一条完整的事件序列；
 反过来，客户端要非流式而上游按流式返回时，代理会把流聚合成一个完整的对象。两种情况客户端都无感知。
 
+## 插件机制
+
+插件是一段独立打包的扩展逻辑（借鉴 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的扩展方式），
+可以在不修改代理代码的情况下拦截、修改请求与响应。每个插件是一个单独的 jar 包：
+
+- **发现方式**：代理启动时扫描插件目录（默认 `./plugins`，可用 `llm-proxy.plugins.directory` 配置）下的所有 jar，
+  通过标准的 Java SPI（`META-INF/services/com.zhang.llmproxy.plugin.api.LlmProxyPlugin`）发现实现类。
+- **加载时机**：仅在启动时加载，jar 的增删改需要**重启生效**。单个 jar 损坏或插件初始化失败只影响它自己，不影响代理启动。
+- **隔离方式**：每个 jar 一个独立的类加载器，parent-first 委派——插件可以使用宿主的所有类，插件之间互不可见。
+  因此插件 jar **不要**打包宿主已有的依赖（jackson、servlet-api、slf4j 等），只编译依赖 `llm-proxy-plugin-api` 即可。
+
+### 使用示例插件
+
+仓库里的 `llm-proxy-example-plugin` 模块是一个完整的示例（请求/响应日志插件），构建后放进插件目录即可：
+
+```bash
+mvn -B package
+mkdir -p plugins
+cp llm-proxy-example-plugin/target/llm-proxy-example-plugin-0.1.0-SNAPSHOT.jar plugins/
+java -jar llm-proxy-server/target/llm-proxy-server-0.1.0-SNAPSHOT.jar
+# 启动日志会列出已加载的插件：已加载 1 个插件: request-logging(order=0, from=.../plugins/xxx.jar)
+```
+
+### 配置项
+
+```yaml
+llm-proxy:
+  plugins:
+    enabled: true          # 是否启用插件机制
+    directory: plugins     # 插件 jar 所在目录（相对工作目录），不存在会自动创建
+    disabled: []           # 按插件 name() 禁用
+    config:                # 插件各自的配置，按 name() 分命名空间，插件经 PluginContext 读取
+      request-logging:
+        log-body: true
+```
+
+### 编写自己的插件
+
+1. 新建一个 Maven 工程（Java 8 即可），只编译依赖插件 API（scope=provided，运行时由代理提供）：
+
+```xml
+<dependency>
+    <groupId>com.zhang</groupId>
+    <artifactId>llm-proxy-plugin-api</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <scope>provided</scope>
+</dependency>
+```
+
+2. 实现 `com.zhang.llmproxy.plugin.api.LlmProxyPlugin`，按需覆写钩子（全部方法都有默认空实现）：
+
+| 钩子 | 触发时机 | 能做什么 | 看到的数据格式 |
+| --- | --- | --- | --- |
+| `onRequest` | 解析出请求体、确定 model 之后，挑选上游之前 | 原地修改请求体（含 `model`，改了会改变路由）；抛 `PluginRejectionException` 拒绝请求 | **客户端使用的规范**（OpenAI 或 Anthropic） |
+| `onResponse` | 上游成功返回完整响应之后、写回客户端之前 | 原地修改响应 | 内部统一的 **OpenAI 规范**（`chat.completion`） |
+| `onResponseChunk` | 流式响应的每个 chunk 事件（提交前攒下的事件也会经过） | 原地修改 chunk；返回 `false` 丢弃该 chunk | 内部统一的 **OpenAI 规范**（`chat.completion.chunk`） |
+| `init` / `destroy` | 代理启动 / 关闭时各调用一次 | 初始化与清理资源 | — |
+
+3. 在 `src/main/resources/META-INF/services/com.zhang.llmproxy.plugin.api.LlmProxyPlugin` 注册文件里写上实现类全名；
+4. `mvn package` 打出插件 jar，放入插件目录，重启代理。
+
+多个插件之间按 `order()` 升序执行（相同时按插件名排序），`order()` 默认为 0。
+插件的容错原则：钩子里抛出的普通异常会被代理捕获并记录（fail-open，不影响转发），只有 `onRequest` 里抛出的
+`PluginRejectionException` 会被当作“拒绝请求”回写错误响应。
+
+完整的参考实现见 `llm-proxy-example-plugin/src/main/java/com/zhang/llmproxy/example/plugin/RequestLoggingPlugin.java`，
+它演示了全部三个钩子、配置读取与请求级 attributes 暂存区的用法。
+
 ## 监控
 
 ### 指标
@@ -454,9 +523,21 @@ POST /v1/chat/completions model=gpt-4o provider=openrouter stream=false status=5
 - **转换是有损的。** Anthropic 特有的字段（`cache_control`、`top_k`、`mcp_servers`、服务端工具等）无法在 OpenAI 规范里表达，会被丢弃；`thinking` 块默认也不回传给上游（可用 `replay-thinking` 打开）。
 - **单实例。** 会话绑定、熔断状态、加权轮询状态都在进程内存中，多实例部署时各实例互不共享。流式请求全程占用一个 Servlet 线程，并发能力受 Tomcat 线程池（默认 200）限制。
 - **管理端点没有鉴权。** `/actuator/**` 不校验客户端 Key，请通过网络隔离或反向代理限制访问。
+- **插件只在启动时加载。** 插件目录下 jar 的增删改需要重启生效，没有热加载。
 - **没有实现的功能**：`/v1/responses`、embeddings、用量统计与管理接口、请求调试日志、上游代理（`proxy-url`）、从 Codex / Claude Code 等命令行工具反向代理。
 
 ## 项目结构
+
+Maven 多模块工程：
+
+```
+llm-proxy-parent/
+├── llm-proxy-plugin-api/    插件 API：LlmProxyPlugin 接口、ProxyExchange、PluginContext 等，插件 jar 只编译依赖它
+├── llm-proxy-server/        代理服务本体（fat jar），含插件加载与钩子分发
+└── llm-proxy-example-plugin/  示例插件（请求/响应日志），可直接投入运行
+```
+
+`llm-proxy-server` 的源码结构：
 
 ```
 src/main/java/com/zhang/llmproxy
@@ -464,6 +545,7 @@ src/main/java/com/zhang/llmproxy
 ├── config/      配置项绑定、CORS、配置热更新
 ├── controller/  接口、客户端鉴权、全局异常处理
 ├── metrics/     Prometheus 指标
+├── plugin/      插件机制：目录扫描、类加载器、钩子分发
 ├── router/      路由表、加权轮询、熔断、会话粘性、配置校验
 ├── service/     请求转发主流程
 ├── translate/   Anthropic ⇄ OpenAI 请求与响应转换、token 估算
@@ -471,4 +553,5 @@ src/main/java/com/zhang/llmproxy
 └── util/        JSON 工具
 ```
 
-测试：`mvn -B test`。单元测试覆盖路由、转换、SSE 解析与热更新；`ProxyIntegrationTest` 启动完整的 HTTP 服务和模拟上游做端到端验证。
+测试：`mvn -B test`。单元测试覆盖路由、转换、SSE 解析、热更新与插件加载分发；`ProxyIntegrationTest` 与
+`ProxyServicePluginIntegrationTest` 启动完整的 HTTP 服务和模拟上游做端到端验证。

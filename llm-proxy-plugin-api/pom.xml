@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.zhang</groupId>
+        <artifactId>llm-proxy-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>llm-proxy-plugin-api</artifactId>
+
+    <name>llm-proxy-plugin-api</name>
+    <description>插件与代理服务之间的稳定 API，插件 jar 只需编译依赖本模块</description>
+
+    <dependencies>
+        <!-- 钩子里直接操作 JSON 树。运行时由代理服务（宿主）提供，插件 jar 不要打包进去 -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- ProxyExchange 透出 Servlet 请求。同样由宿主（内嵌 Tomcat）提供，插件 jar 不要打包进去 -->
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>javax.servlet-api</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+</project>

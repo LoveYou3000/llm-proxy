@@ -1,0 +1,118 @@
+spring:
+  application:
+    name: llm-proxy
+
+server:
+  port: 8318
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    distribution:
+      percentiles-histogram:
+        llm.proxy.request.duration: true
+        llm.proxy.time.to.first.byte: true
+
+llm-proxy:
+  # 客户端调用本代理时使用的 API Key，支持 Authorization: Bearer <key> 与 x-api-key 两种传法。
+  # 留空表示不鉴权（任何人都能直接调用），对外暴露时务必配置。
+  api-keys: []
+  #  api-keys:
+  #    - "sk-local-change-me"
+
+  routing:
+    # 单次请求最多尝试的上游个数（含第一个），0 表示不限制：每个候选上游至多尝试一次
+    max-attempts: 0
+    # 触发故障转移的 4xx 状态码。5xx、连接失败、超时一律会转移，无需在此列出。
+    # 如需在上游 Key 失效(401/403)或模型不存在(404)时也切换到其它上游，把对应状态码加进来即可
+    retry-on-status: [408, 429]
+
+    circuit-breaker:
+      # 上游连续失败达到该次数后进入冷却
+      min-failures: 2
+      # 冷却时长，冷却期内新请求优先选择其它上游，到期后自动恢复尝试
+      cooldown: 30s
+
+    session-affinity:
+      # 同一会话尽量路由到同一上游，提高上游 prompt cache 命中率；该上游不可用时自动切换
+      enabled: true
+      # 会话与上游绑定关系的保留时长，每次命中后续期
+      ttl: 1h
+
+  # 响应里的 model 字段：upstream 保留上游返回的模型名；requested 改写为客户端请求的模型名
+  response-model: upstream
+
+  # 插件机制：启动时从插件目录加载每个 jar（通过 META-INF/services 注册 LlmProxyPlugin），
+  # jar 的增删改需重启生效。插件的编写方式见 README「插件机制」与 llm-proxy-example-plugin 模块
+  plugins:
+    # 是否启用插件机制
+    enabled: true
+    # 插件 jar 所在目录（相对工作目录），不存在会自动创建
+    directory: plugins
+    # 按插件 name() 禁用
+    disabled: []
+    # 插件各自的配置项，按 name() 分命名空间，插件通过 PluginContext.config 读取
+    # config:
+    #   request-logging:
+    #     log-body: true
+
+  http:
+    # 建立连接超时
+    connect-timeout: 10s
+    # 从连接池获取连接的等待超时
+    connection-request-timeout: 10s
+    # 读取上游数据的超时（流式响应指两个数据块之间的最大间隔）
+    read-timeout: 300s
+    # 连接池上限；每个进行中的流式请求会占用一个连接
+    max-connections: 200
+    max-connections-per-route: 100
+
+  # 上游列表。所有上游都必须是 OpenAI Chat Completions 兼容接口。
+  # 客户端请求的模型名（alias 或 name）在多个上游中出现时，按权重轮询并自动故障转移。
+  providers:
+    - name: deepseek
+      base-url: https://api.deepseek.com/v1
+      api-key: ${DEEPSEEK_API_KEY}
+      models:
+        - name: deepseek-v4-flash
+        - name: deepseek-v4-pro
+  #  providers:
+  #    - name: openrouter
+  #      base-url: https://openrouter.ai/api/v1
+  #      api-key: "${OPENROUTER_API_KEY}"
+  #      # 额外请求头，会原样附加到发往上游的请求上（可用来覆盖 Authorization、User-Agent 等）
+  #      headers:
+  #        HTTP-Referer: https://example.com
+  #        X-Title: llm-proxy
+  #      # 负载均衡权重，默认 1；设为 0 表示停用该上游
+  #      weight: 3
+  #      # 以下均为可选项，缺省继承全局设置
+  #      # connect-timeout: 10s
+  #      # read-timeout: 300s
+  #      # 流式请求时向上游追加 stream_options.include_usage，以便统计 token 用量
+  #      # stream-options-include-usage: true
+  #      # Anthropic 请求的 assistant 消息里的 thinking 块是否回传为 reasoning_content。
+  #      # DeepSeek、Kimi 等思考模型在工具调用多轮中要求回传，否则可能返回 400
+  #      # replay-thinking: false
+  #      # 该上游支持的 reasoning_effort 取值，默认只发 low / medium / high
+  #      # supported-reasoning-efforts: [low, medium, high, xhigh]
+  #      # Anthropic 的 max_tokens 写到哪个字段，OpenAI 的推理模型需要改为 max_completion_tokens
+  #      # max-tokens-field: max_tokens
+  #      models:
+  #        # name 是上游真实的模型名；alias 是客户端使用的名字（可选，缺省客户端直接用 name 访问）
+  #        - name: openai/gpt-4o
+  #          alias: gpt-4o
+  #        - name: anthropic/claude-sonnet-4.5
+  #          alias: claude-sonnet-4.5
+  #    - name: deepseek
+  #      base-url: https://api.deepseek.com/v1
+  #      api-key: "${DEEPSEEK_API_KEY}"
+  #      models:
+  #        - name: deepseek-chat
+  #        - name: deepseek-reasoner

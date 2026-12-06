@@ -34,3 +34,6 @@ build/
 
 # 本地私有配置（含真实 API Key）
 /config/local/
+
+# 插件 jar 的本地存放目录
+/plugins/
